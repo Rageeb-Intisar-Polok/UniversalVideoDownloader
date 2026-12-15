@@ -107,7 +107,7 @@ function notifyPopup(tabId: number): void {
     });
 }
 
-// Observe completed requests for direct video files.
+// Observe completed requests for video responses.
 chrome.webRequest.onCompleted.addListener(details => {
     if (details.tabId < 0) return;
 
@@ -124,11 +124,23 @@ chrome.webRequest.onCompleted.addListener(details => {
         return;
     }
 
+    // Detect videos by URL extension.
     const extension = url.pathname.match(
         /\.(mp4|webm|ogg)$/i
     )?.[1]?.toLowerCase();
 
-    if (!extension) return;
+    // Detect videos by HTTP response Content-Type.
+    const contentType = details.responseHeaders
+        ?.find(header => header.name.toLowerCase() === "content-type")
+        ?.value
+        ?.split(";")[0]
+        ?.trim()
+        .toLowerCase();
+
+    const isVideoByContentType =
+        contentType?.startsWith("video/") ?? false;
+
+    if (!extension && !isVideoByContentType) return;
 
     const tabId = details.tabId;
 
@@ -139,11 +151,16 @@ chrome.webRequest.onCompleted.addListener(details => {
         networkVideos.set(tabId, entries);
     }
 
-    const filename = decodeURIComponent(
-        url.pathname.split("/").pop() || "video"
-    );
+    let filename = url.pathname.split("/").pop() || "video";
 
-    const title = filename.replace(/\.(mp4|webm|ogg)$/i, "") || "Network video";
+    try {
+        filename = decodeURIComponent(filename);
+    } catch {
+        // Keep the original filename if decoding fails.
+    }
+
+    const title = filename.replace(/\.(mp4|webm|ogg)$/i, "")
+        || "Network video";
 
     entries.set(details.url, {
         video: {
@@ -157,11 +174,7 @@ chrome.webRequest.onCompleted.addListener(details => {
     notifyPopup(tabId);
 }, {
     urls: ["<all_urls>"]
-});
-
-// Receive detection snapshots and frame heartbeats.
-
-// Receive detection snapshots and frame heartbeats.
+}, ["responseHeaders"]);
 chrome.runtime.onMessage.addListener((message, sender) => {
     if (sender.tab?.id === undefined) return;
 

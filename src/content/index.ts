@@ -6,6 +6,8 @@ interface DetectedVideo {
 
 const attachedVideos = new WeakSet<HTMLVideoElement>();
 
+const HEARTBEAT_INTERVAL_MS = 10_000;
+
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 let lastReportedSignature = "";
 let hasReported = false;
@@ -32,7 +34,6 @@ function addVideo(
 function detectVideos(): DetectedVideo[] {
     const videos = new Map<string, DetectedVideo>();
 
-    // Detect HTML5 video elements and their sources.
     document.querySelectorAll("video").forEach(video => {
         const title =
             video.getAttribute("title") ||
@@ -55,7 +56,6 @@ function detectVideos(): DetectedVideo[] {
         });
     });
 
-    // Detect direct video links.
     document.querySelectorAll("a[href]").forEach(element => {
         const anchor = element as HTMLAnchorElement;
         const url = anchor.href;
@@ -75,8 +75,6 @@ function detectVideos(): DetectedVideo[] {
 
 async function reportVideos(force = false): Promise<void> {
     const videos = detectVideos();
-
-    // Avoid sending identical results repeatedly.
     const signature = JSON.stringify(videos);
 
     if (!force && hasReported && signature === lastReportedSignature) {
@@ -92,8 +90,16 @@ async function reportVideos(force = false): Promise<void> {
             videos
         });
     } catch {
-        // The background service worker may be temporarily unavailable.
+        // Background service worker may be temporarily unavailable.
     }
+}
+
+function sendHeartbeat(): void {
+    void chrome.runtime.sendMessage({
+        type: "FRAME_HEARTBEAT"
+    }).catch(() => {
+        // Background service worker may be temporarily unavailable.
+    });
 }
 
 function scheduleScan(): void {
@@ -108,7 +114,6 @@ function scheduleScan(): void {
     }, 350);
 }
 
-// Listen for video lifecycle and source-selection events.
 function attachVideoListeners(): void {
     document.querySelectorAll("video").forEach(video => {
         if (attachedVideos.has(video)) return;
@@ -132,11 +137,15 @@ function attachVideoListeners(): void {
     });
 }
 
-// Initial scan.
+// Initial detection and heartbeat.
 attachVideoListeners();
-void reportVideos();
+void reportVideos(true);
+sendHeartbeat();
 
-// Detect newly inserted elements and source changes.
+// Periodically confirm that this frame is still active.
+setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+
+// Watch for DOM changes and source updates.
 const observer = new MutationObserver(() => {
     scheduleScan();
 });
@@ -155,7 +164,7 @@ if (document.documentElement) {
     });
 }
 
-// Allow the popup to request a fresh scan.
+// Allow popup to request a fresh scan.
 chrome.runtime.onMessage.addListener(
     (message, _sender, sendResponse) => {
         if (message.type === "REFRESH_DETECTION") {

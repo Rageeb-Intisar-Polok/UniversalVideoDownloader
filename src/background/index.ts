@@ -4,21 +4,44 @@ interface DetectedVideo {
     type: string;
 }
 
-// Store the latest video snapshot separately for each frame.
-const tabVideos = new Map<number, Map<number, DetectedVideo[]>>();
+interface FrameSnapshot {
+    videos: DetectedVideo[];
+    lastSeen: number;
+}
 
-function getTabVideos(tabId: number): DetectedVideo[] {
+const FRAME_TIMEOUT_MS = 30_000;
+
+const tabVideos = new Map<number, Map<number, FrameSnapshot>>();
+
+function pruneStaleFrames(tabId: number): void {
     const frames = tabVideos.get(tabId);
 
-    if (!frames) {
-        return [];
+    if (!frames) return;
+
+    const now = Date.now();
+
+    for (const [frameId, snapshot] of frames.entries()) {
+        if (now - snapshot.lastSeen > FRAME_TIMEOUT_MS) {
+            frames.delete(frameId);
+        }
     }
 
-    // Combine all frame snapshots and deduplicate by URL.
+    if (frames.size === 0) {
+        tabVideos.delete(tabId);
+    }
+}
+
+function getTabVideos(tabId: number): DetectedVideo[] {
+    pruneStaleFrames(tabId);
+
+    const frames = tabVideos.get(tabId);
+
+    if (!frames) return [];
+
     const merged = new Map<string, DetectedVideo>();
 
-    for (const videos of frames.values()) {
-        for (const video of videos) {
+    for (const snapshot of frames.values()) {
+        for (const video of snapshot.videos) {
             merged.set(video.url, video);
         }
     }
@@ -26,48 +49,72 @@ function getTabVideos(tabId: number): DetectedVideo[] {
     return Array.from(merged.values());
 }
 
-// Receive complete detection snapshots from content scripts.
-chrome.runtime.onMessage.addListener((message, sender) => {
-    if (
-        message.type !== "VIDEOS_DETECTED" ||
-        sender.tab?.id === undefined
-    ) {
-        return;
+function updateFrame(
+    tabId: number,
+    frameId: number,
+    videos: DetectedVideo[]
+): void {
+    let frames = tabVideos.get(tabId);
+
+    if (!frames) {
+        frames = new Map<number, FrameSnapshot>();
+        tabVideos.set(tabId, frames);
     }
+
+    frames.set(frameId, {
+        videos,
+        lastSeen: Date.now()
+    });
+}
+
+function notifyPopup(tabId: number): void {
+    chrome.runtime.sendMessage({
+        type: "VIDEO_LIST_UPDATED",
+        tabId,
+        videos: getTabVideos(tabId)
+    }).catch(() => {
+        // Popup may not be open.
+    });
+}
+
+// Receive detection snapshots and frame heartbeats.
+chrome.runtime.onMessage.addListener((message, sender) => {
+    if (sender.tab?.id === undefined) return;
 
     const tabId = sender.tab.id;
     const frameId = sender.frameId ?? 0;
 
-    const incoming = Array.isArray(message.videos)
-        ? message.videos as DetectedVideo[]
-        : [];
+    if (message.type === "FRAME_HEARTBEAT") {
+        const frames = tabVideos.get(tabId);
+        const existing = frames?.get(frameId);
 
-    const validVideos = incoming.filter(video =>
-        video &&
-        typeof video.url === "string" &&
-        /^https?:\/\//i.test(video.url)
-    );
+        updateFrame(
+            tabId,
+            frameId,
+            existing?.videos ?? []
+        );
 
-    let frames = tabVideos.get(tabId);
-
-    if (!frames) {
-        frames = new Map<number, DetectedVideo[]>();
-        tabVideos.set(tabId, frames);
+        // Heartbeats also trigger stale-frame cleanup.
+        pruneStaleFrames(tabId);
+        return;
     }
 
-    // Replace this frame's previous snapshot.
-    // An empty array therefore removes its previous detections.
-    frames.set(frameId, validVideos);
+    if (message.type === "VIDEOS_DETECTED") {
+        const incoming = Array.isArray(message.videos)
+            ? message.videos as DetectedVideo[]
+            : [];
 
-    const combinedVideos = getTabVideos(tabId);
+        const validVideos = incoming.filter(video =>
+            video &&
+            typeof video.url === "string" &&
+            /^https?:\/\//i.test(video.url)
+        );
 
-    chrome.runtime.sendMessage({
-        type: "VIDEO_LIST_UPDATED",
-        tabId,
-        videos: combinedVideos
-    }).catch(() => {
-        // Popup may not be open.
-    });
+        updateFrame(tabId, frameId, validVideos);
+
+        pruneStaleFrames(tabId);
+        notifyPopup(tabId);
+    }
 });
 
 // Clear detections when a tab starts loading a new page.

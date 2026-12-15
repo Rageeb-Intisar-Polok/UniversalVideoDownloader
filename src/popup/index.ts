@@ -4,9 +4,53 @@ interface DetectedVideo {
     type: string;
 }
 
+interface DownloadResponse {
+    success: boolean;
+    error?: string;
+    fileName?: string;
+    filePath?: string;
+}
+
 const list = document.getElementById("video-list")!;
 const statusElement = document.getElementById("status")!;
 const refresh = document.getElementById("refresh")!;
+const currentPageDownload =
+    document.getElementById("download-current-page") as HTMLButtonElement;
+
+function showDownloadResult(
+    button: HTMLButtonElement,
+    response: DownloadResponse | undefined
+): void {
+    const error = chrome.runtime.lastError;
+
+    if (error || !response?.success) {
+        button.disabled = false;
+        button.textContent = "Download failed";
+        statusElement.textContent =
+            response?.error || error?.message || "Download failed.";
+        return;
+    }
+
+    button.textContent = "Download complete";
+    statusElement.textContent = `Saved: ${response.fileName}`;
+}
+
+function startDownload(
+    url: string,
+    button: HTMLButtonElement,
+    messageType: string,
+    video?: DetectedVideo
+): void {
+    button.disabled = true;
+    button.textContent = "Downloading...";
+
+    chrome.runtime.sendMessage({
+        type: messageType,
+        ...(video ? { video } : {})
+    }, (response: DownloadResponse) => {
+        showDownloadResult(button, response);
+    });
+}
 
 function renderVideos(videos: DetectedVideo[]): void {
     list.replaceChildren();
@@ -38,39 +82,20 @@ function renderVideos(videos: DetectedVideo[]): void {
         url.textContent = video.url;
         url.title = video.url;
 
-        if (
-            video.type === "HLS Stream" ||
-            video.type === "DASH Stream"
-        ) {
-            const note = document.createElement("div");
-            note.className = "stream-note";
-            note.textContent = "Stream detected. Stream downloading is not supported yet.";
-            item.append(title, type, url, note);
-        } else {
-            const button = document.createElement("button");
-            button.className = "download";
-            button.textContent = "Download";
+        const button = document.createElement("button");
+        button.className = "download";
+        button.textContent = "Download";
 
-            button.addEventListener("click", () => {
-                button.disabled = true;
-                button.textContent = "Starting download...";
+        button.addEventListener("click", () => {
+            startDownload(
+                video.url,
+                button,
+                "DOWNLOAD_VIDEO",
+                video
+            );
+        });
 
-                chrome.runtime.sendMessage({
-                    type: "DOWNLOAD_VIDEO",
-                    video
-                }, response => {
-                    if (chrome.runtime.lastError || !response?.success) {
-                        button.textContent = "Download failed";
-                        button.disabled = false;
-                        return;
-                    }
-
-                    button.textContent = "Download started";
-                });
-            });
-
-            item.append(title, type, url, button);
-        }
+        item.append(title, type, url, button);
         list.appendChild(item);
     });
 }
@@ -114,6 +139,14 @@ function refreshDetection(): void {
         });
     });
 }
+
+currentPageDownload.addEventListener("click", () => {
+    startDownload(
+        "",
+        currentPageDownload,
+        "DOWNLOAD_CURRENT_PAGE"
+    );
+});
 
 refresh.addEventListener("click", refreshDetection);
 

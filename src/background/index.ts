@@ -258,6 +258,35 @@ chrome.tabs.onRemoved.addListener(tabId => {
     networkVideos.delete(tabId);
 });
 
+function startNativeDownload(
+    url: string,
+    sendResponse: (response: any) => void
+): void {
+    chrome.runtime.sendNativeMessage(
+        "com.uvd.native_host",
+        {
+            type: "download",
+            url,
+            maxHeight: 720
+        },
+        response => {
+            const error = chrome.runtime.lastError;
+
+            if (error) {
+                sendResponse({
+                    success: false,
+                    error: error.message
+                });
+                return;
+            }
+
+            sendResponse(response ?? {
+                success: false,
+                error: "Native host returned no response."
+            });
+        }
+    );
+}
 // Handle popup requests.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
@@ -286,18 +315,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === "DOWNLOAD_VIDEO") {
         const video = message.video as DetectedVideo;
 
-        if (
-            video?.type === "HLS Stream" ||
-            video?.type === "DASH Stream"
-        ) {
-            sendResponse({
-                success: false,
-                error: "Streaming downloads are not supported yet."
-            });
-            return;
-        }
-
-        if (!video?.url || !/^https?:/i.test(video.url)) {
+        if (!video?.url || !/^https?:\/\//i.test(video.url)) {
             sendResponse({
                 success: false,
                 error: "Invalid video URL."
@@ -305,39 +323,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             return;
         }
 
-        let filename: string;
+        startNativeDownload(video.url, sendResponse);
+        return true;
+    }
 
-        try {
-            const url = new URL(video.url);
+    if (message.type === "DOWNLOAD_CURRENT_PAGE") {
+        chrome.tabs.query({
+            active: true,
+            currentWindow: true
+        }).then(tabs => {
+            const url = tabs[0]?.url;
 
-            const extension = url.pathname.match(
-                /\.(mp4|webm|ogg)$/i
-            )?.[1]?.toLowerCase() ?? "mp4";
+            if (!url || !/^https?:\/\//i.test(url)) {
+                sendResponse({
+                    success: false,
+                    error: "The current page does not have a supported HTTP or HTTPS URL."
+                });
+                return;
+            }
 
-            const safeTitle = (video.title || "video")
-                .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
-                .slice(0, 120);
-
-            filename =
-                `UniversalVideoDownloader/${safeTitle}.${extension}`;
-
-        } catch {
-            sendResponse({
-                success: false,
-                error: "Invalid video URL."
-            });
-            return;
-        }
-
-        chrome.downloads.download({
-            url: video.url,
-            filename,
-            saveAs: true
-        }).then(downloadId => {
-            sendResponse({
-                success: true,
-                downloadId
-            });
+            startNativeDownload(url, sendResponse);
         }).catch(error => {
             sendResponse({
                 success: false,

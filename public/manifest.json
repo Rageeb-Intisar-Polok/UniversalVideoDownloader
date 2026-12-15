@@ -6,7 +6,8 @@
     "permissions":  [
                         "activeTab",
                         "downloads",
-                        "webRequest"
+                        "webRequest",
+                        "nativeMessaging"
                     ],
     "host_permissions":  [
                              "\u003call_urls\u003e"

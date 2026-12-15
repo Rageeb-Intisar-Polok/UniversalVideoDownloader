@@ -124,8 +124,18 @@ chrome.webRequest.onCompleted.addListener(details => {
     }
 
     const extension = url.pathname.match(
-        /\.(mp4|webm|ogg|m3u8|mpd)$/i
+        /\.(mp4|webm|ogg|m3u8|mpd|ts|m4s|cmfv|cmfa)$/i
     )?.[1]?.toLowerCase();
+
+    // Ignore common HLS and DASH media segment files.
+    const isStreamingSegment = [
+        "ts",
+        "m4s",
+        "cmfv",
+        "cmfa"
+    ].includes(extension ?? "");
+
+    if (isStreamingSegment) return;
 
     const contentType = details.responseHeaders
         ?.find(header => header.name.toLowerCase() === "content-type")

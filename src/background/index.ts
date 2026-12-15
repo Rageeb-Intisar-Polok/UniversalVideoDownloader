@@ -4,40 +4,85 @@ interface DetectedVideo {
     type: string;
 }
 
-const tabVideos = new Map<number, DetectedVideo[]>();
+// Store the latest video snapshot separately for each frame.
+const tabVideos = new Map<number, Map<number, DetectedVideo[]>>();
 
-// Receive detection results from content scripts
+function getTabVideos(tabId: number): DetectedVideo[] {
+    const frames = tabVideos.get(tabId);
+
+    if (!frames) {
+        return [];
+    }
+
+    // Combine all frame snapshots and deduplicate by URL.
+    const merged = new Map<string, DetectedVideo>();
+
+    for (const videos of frames.values()) {
+        for (const video of videos) {
+            merged.set(video.url, video);
+        }
+    }
+
+    return Array.from(merged.values());
+}
+
+// Receive complete detection snapshots from content scripts.
 chrome.runtime.onMessage.addListener((message, sender) => {
     if (
-        message.type === "VIDEOS_DETECTED" &&
-        sender.tab?.id !== undefined
+        message.type !== "VIDEOS_DETECTED" ||
+        sender.tab?.id === undefined
     ) {
-        const tabId = sender.tab.id;
-        const incoming = message.videos as DetectedVideo[];
-        const existing = tabVideos.get(tabId) ?? [];
+        return;
+    }
 
-        const merged = new Map(
-            [...existing, ...incoming].map(video => [video.url, video])
-        );
+    const tabId = sender.tab.id;
+    const frameId = sender.frameId ?? 0;
 
-        tabVideos.set(tabId, Array.from(merged.values()));
+    const incoming = Array.isArray(message.videos)
+        ? message.videos as DetectedVideo[]
+        : [];
 
-        chrome.runtime.sendMessage({
-            type: "VIDEO_LIST_UPDATED",
-            tabId,
-            videos: tabVideos.get(tabId)
-        }).catch(() => {
-            // Popup may not be open.
-        });
+    const validVideos = incoming.filter(video =>
+        video &&
+        typeof video.url === "string" &&
+        /^https?:\/\//i.test(video.url)
+    );
+
+    let frames = tabVideos.get(tabId);
+
+    if (!frames) {
+        frames = new Map<number, DetectedVideo[]>();
+        tabVideos.set(tabId, frames);
+    }
+
+    // Replace this frame's previous snapshot.
+    // An empty array therefore removes its previous detections.
+    frames.set(frameId, validVideos);
+
+    const combinedVideos = getTabVideos(tabId);
+
+    chrome.runtime.sendMessage({
+        type: "VIDEO_LIST_UPDATED",
+        tabId,
+        videos: combinedVideos
+    }).catch(() => {
+        // Popup may not be open.
+    });
+});
+
+// Clear detections when a tab starts loading a new page.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.status === "loading") {
+        tabVideos.delete(tabId);
     }
 });
 
-// Remove data when a tab closes
+// Remove data when a tab closes.
 chrome.tabs.onRemoved.addListener(tabId => {
     tabVideos.delete(tabId);
 });
 
-// Handle popup requests
+// Handle popup requests.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (message.type === "GET_VIDEOS") {
@@ -49,7 +94,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
             sendResponse({
                 videos: tabId !== undefined
-                    ? tabVideos.get(tabId) ?? []
+                    ? getTabVideos(tabId)
                     : []
             });
         }).catch(error => {
@@ -77,6 +122,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         try {
             const url = new URL(video.url);
+
             const extension = url.pathname.match(
                 /\.(mp4|webm|ogg)$/i
             )?.[1]?.toLowerCase() ?? "mp4";

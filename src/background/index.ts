@@ -9,9 +9,20 @@ interface FrameSnapshot {
     lastSeen: number;
 }
 
+interface NetworkVideoSnapshot {
+    video: DetectedVideo;
+    lastSeen: number;
+}
+
 const FRAME_TIMEOUT_MS = 30_000;
+const NETWORK_VIDEO_TIMEOUT_MS = 120_000;
 
 const tabVideos = new Map<number, Map<number, FrameSnapshot>>();
+
+const networkVideos = new Map<
+    number,
+    Map<string, NetworkVideoSnapshot>
+>();
 
 function pruneStaleFrames(tabId: number): void {
     const frames = tabVideos.get(tabId);
@@ -34,15 +45,34 @@ function pruneStaleFrames(tabId: number): void {
 function getTabVideos(tabId: number): DetectedVideo[] {
     pruneStaleFrames(tabId);
 
-    const frames = tabVideos.get(tabId);
-
-    if (!frames) return [];
-
     const merged = new Map<string, DetectedVideo>();
 
-    for (const snapshot of frames.values()) {
-        for (const video of snapshot.videos) {
-            merged.set(video.url, video);
+    const frames = tabVideos.get(tabId);
+
+    if (frames) {
+        for (const snapshot of frames.values()) {
+            for (const video of snapshot.videos) {
+                merged.set(video.url, video);
+            }
+        }
+    }
+
+    const networkEntries = networkVideos.get(tabId);
+
+    if (networkEntries) {
+        const now = Date.now();
+
+        for (const [url, snapshot] of networkEntries.entries()) {
+            if (now - snapshot.lastSeen > NETWORK_VIDEO_TIMEOUT_MS) {
+                networkEntries.delete(url);
+                continue;
+            }
+
+            merged.set(url, snapshot.video);
+        }
+
+        if (networkEntries.size === 0) {
+            networkVideos.delete(tabId);
         }
     }
 
@@ -76,6 +106,60 @@ function notifyPopup(tabId: number): void {
         // Popup may not be open.
     });
 }
+
+// Observe completed requests for direct video files.
+chrome.webRequest.onCompleted.addListener(details => {
+    if (details.tabId < 0) return;
+
+    // Ignore unsuccessful HTTP responses.
+    if (details.statusCode < 200 || details.statusCode >= 300) {
+        return;
+    }
+
+    let url: URL;
+
+    try {
+        url = new URL(details.url);
+    } catch {
+        return;
+    }
+
+    const extension = url.pathname.match(
+        /\.(mp4|webm|ogg)$/i
+    )?.[1]?.toLowerCase();
+
+    if (!extension) return;
+
+    const tabId = details.tabId;
+
+    let entries = networkVideos.get(tabId);
+
+    if (!entries) {
+        entries = new Map<string, NetworkVideoSnapshot>();
+        networkVideos.set(tabId, entries);
+    }
+
+    const filename = decodeURIComponent(
+        url.pathname.split("/").pop() || "video"
+    );
+
+    const title = filename.replace(/\.(mp4|webm|ogg)$/i, "") || "Network video";
+
+    entries.set(details.url, {
+        video: {
+            url: details.url,
+            title,
+            type: "Network Video"
+        },
+        lastSeen: Date.now()
+    });
+
+    notifyPopup(tabId);
+}, {
+    urls: ["<all_urls>"]
+});
+
+// Receive detection snapshots and frame heartbeats.
 
 // Receive detection snapshots and frame heartbeats.
 chrome.runtime.onMessage.addListener((message, sender) => {
@@ -121,12 +205,14 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.status === "loading") {
         tabVideos.delete(tabId);
+        networkVideos.delete(tabId);
     }
 });
 
 // Remove data when a tab closes.
 chrome.tabs.onRemoved.addListener(tabId => {
     tabVideos.delete(tabId);
+    networkVideos.delete(tabId);
 });
 
 // Handle popup requests.

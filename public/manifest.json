@@ -1,11 +1,12 @@
-{
+﻿{
     "manifest_version":  3,
     "name":  "Universal Video Downloader",
     "version":  "0.1.0",
     "description":  "Detect and download accessible videos from webpages.",
     "permissions":  [
                         "activeTab",
-                        "downloads"
+                        "downloads",
+                        "webRequest"
                     ],
     "host_permissions":  [
                              "\u003call_urls\u003e"

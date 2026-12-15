@@ -1,0 +1,33 @@
+{
+    "manifest_version":  3,
+    "name":  "Universal Video Downloader",
+    "version":  "0.1.0",
+    "description":  "Detect and download accessible videos from webpages.",
+    "permissions":  [
+                        "activeTab",
+                        "downloads"
+                    ],
+    "host_permissions":  [
+                             "\u003call_urls\u003e"
+                         ],
+    "background":  {
+                       "service_worker":  "background.js"
+                   },
+    "action":  {
+                   "default_title":  "Universal Video Downloader",
+                   "default_popup":  "popup.html"
+               },
+    "content_scripts":  [
+                            {
+                                "matches":  [
+                                                "\u003call_urls\u003e"
+                                            ],
+                                "js":  [
+                                           "content.js"
+                                       ],
+                                "run_at":  "document_idle",
+                                "all_frames":  true,
+                                "match_about_blank":  true
+                            }
+                        ]
+}

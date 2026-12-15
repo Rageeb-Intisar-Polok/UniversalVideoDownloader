@@ -1,0 +1,75 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    width: 360px;
+    min-height: 200px;
+    margin: 0;
+    background: #111827;
+    color: #f9fafb;
+    font-family: Arial, sans-serif;
+}
+
+main {
+    padding: 16px;
+}
+
+header h2 {
+    margin: 0;
+    font-size: 17px;
+}
+
+header p {
+    color: #9ca3af;
+    font-size: 12px;
+}
+
+.video-item {
+    padding: 12px;
+    margin: 10px 0;
+    background: #1f2937;
+    border-radius: 8px;
+}
+
+.video-title {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.video-type {
+    margin-top: 5px;
+    color: #9ca3af;
+    font-size: 11px;
+}
+
+.download {
+    width: 100%;
+    margin-top: 10px;
+    padding: 9px;
+    border: 0;
+    border-radius: 6px;
+    background: #2563eb;
+    color: white;
+    cursor: pointer;
+}
+
+.download:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+#refresh {
+    width: 100%;
+    padding: 9px;
+    border: 1px solid #374151;
+    border-radius: 6px;
+    background: #374151;
+    color: white;
+    cursor: pointer;
+}
+
+.empty {
+    color: #9ca3af;
+    font-size: 13px;
+}

@@ -4,72 +4,141 @@ interface DetectedVideo {
     type: string;
 }
 
+const attachedVideos = new WeakSet<HTMLVideoElement>();
+
+let scanTimer: ReturnType<typeof setTimeout> | undefined;
+let lastReportedSignature = "";
+let hasReported = false;
+
+function isValidVideoUrl(url: string): boolean {
+    return /^https?:\/\//i.test(url);
+}
+
+function addVideo(
+    videos: Map<string, DetectedVideo>,
+    url: string,
+    title: string,
+    type: string
+): void {
+    if (!isValidVideoUrl(url)) return;
+
+    videos.set(url, {
+        url,
+        title: title.trim() || document.title || "Untitled video",
+        type
+    });
+}
+
 function detectVideos(): DetectedVideo[] {
     const videos = new Map<string, DetectedVideo>();
 
+    // Detect HTML5 video elements and their sources.
     document.querySelectorAll("video").forEach(video => {
-        const sources: string[] = [];
+        const title =
+            video.getAttribute("title") ||
+            video.getAttribute("aria-label") ||
+            document.title ||
+            "Untitled video";
 
-        if (video.currentSrc) sources.push(video.currentSrc);
-        if (video.src) sources.push(video.src);
+        if (video.currentSrc) {
+            addVideo(videos, video.currentSrc, title, "HTML5 Video");
+        }
+
+        if (video.src) {
+            addVideo(videos, video.src, title, "HTML5 Video");
+        }
 
         video.querySelectorAll("source").forEach(source => {
-            if (source.src) sources.push(source.src);
-        });
-
-        sources.forEach(url => {
-            if (!url || !/^https?:/i.test(url)) return;
-
-            videos.set(url, {
-                url,
-                title: video.getAttribute("title") ||
-                       document.title ||
-                       "Untitled video",
-                type: "HTML5 Video"
-            });
+            if (source.src) {
+                addVideo(videos, source.src, title, "HTML5 Video");
+            }
         });
     });
 
+    // Detect direct video links.
     document.querySelectorAll("a[href]").forEach(element => {
         const anchor = element as HTMLAnchorElement;
         const url = anchor.href;
 
-        if (!/^https?:/i.test(url)) return;
-
-        if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
-            videos.set(url, {
+        if (/\.(mp4|webm|ogg)(\?.*)?(#.*)?$/i.test(url)) {
+            addVideo(
+                videos,
                 url,
-                title: anchor.textContent?.trim() ||
-                       document.title ||
-                       "Video",
-                type: "Direct Video"
-            });
+                anchor.textContent?.trim() || document.title || "Video",
+                "Direct Video"
+            );
         }
     });
 
     return Array.from(videos.values());
 }
 
-function reportVideos(): Promise<void> {
-    return chrome.runtime.sendMessage({
-        type: "VIDEOS_DETECTED",
-        videos: detectVideos()
-    }).then(() => undefined).catch(() => undefined);
+async function reportVideos(force = false): Promise<void> {
+    const videos = detectVideos();
+
+    // Avoid sending identical results repeatedly.
+    const signature = JSON.stringify(videos);
+
+    if (!force && hasReported && signature === lastReportedSignature) {
+        return;
+    }
+
+    lastReportedSignature = signature;
+    hasReported = true;
+
+    try {
+        await chrome.runtime.sendMessage({
+            type: "VIDEOS_DETECTED",
+            videos
+        });
+    } catch {
+        // The background service worker may be temporarily unavailable.
+    }
 }
 
-// Initial detection
-void reportVideos();
-
-// Observe dynamically added video elements.
-// Debouncing avoids excessive scanning on busy pages.
-let scanTimer: ReturnType<typeof setTimeout> | undefined;
-
-const observer = new MutationObserver(() => {
-    if (scanTimer) clearTimeout(scanTimer);
+function scheduleScan(): void {
+    if (scanTimer) {
+        clearTimeout(scanTimer);
+    }
 
     scanTimer = setTimeout(() => {
+        scanTimer = undefined;
+        attachVideoListeners();
         void reportVideos();
-    }, 300);
+    }, 350);
+}
+
+// Listen for video lifecycle and source-selection events.
+function attachVideoListeners(): void {
+    document.querySelectorAll("video").forEach(video => {
+        if (attachedVideos.has(video)) return;
+
+        attachedVideos.add(video);
+
+        const events = [
+            "loadstart",
+            "loadedmetadata",
+            "durationchange",
+            "canplay",
+            "play",
+            "playing",
+            "emptied",
+            "error"
+        ];
+
+        events.forEach(eventName => {
+            video.addEventListener(eventName, scheduleScan);
+        });
+    });
+}
+
+// Initial scan.
+attachVideoListeners();
+void reportVideos();
+
+// Detect newly inserted elements and source changes.
+const observer = new MutationObserver(() => {
+    scheduleScan();
 });
 
 if (document.documentElement) {
@@ -77,17 +146,26 @@ if (document.documentElement) {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src"]
+        attributeFilter: [
+            "src",
+            "type",
+            "title",
+            "aria-label"
+        ]
     });
 }
 
-// Allow popup to request fresh detection
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message.type === "REFRESH_DETECTION") {
-        reportVideos().then(() => {
-            sendResponse({ success: true });
-        });
+// Allow the popup to request a fresh scan.
+chrome.runtime.onMessage.addListener(
+    (message, _sender, sendResponse) => {
+        if (message.type === "REFRESH_DETECTION") {
+            attachVideoListeners();
 
-        return true;
+            void reportVideos(true).then(() => {
+                sendResponse({ success: true });
+            });
+
+            return true;
+        }
     }
-});
+);

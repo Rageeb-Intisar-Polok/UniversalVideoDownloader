@@ -107,11 +107,10 @@ function notifyPopup(tabId: number): void {
     });
 }
 
-// Observe completed requests for video responses.
+// Observe completed requests for video and streaming responses.
 chrome.webRequest.onCompleted.addListener(details => {
     if (details.tabId < 0) return;
 
-    // Ignore unsuccessful HTTP responses.
     if (details.statusCode < 200 || details.statusCode >= 300) {
         return;
     }
@@ -124,12 +123,10 @@ chrome.webRequest.onCompleted.addListener(details => {
         return;
     }
 
-    // Detect videos by URL extension.
     const extension = url.pathname.match(
-        /\.(mp4|webm|ogg)$/i
+        /\.(mp4|webm|ogg|m3u8|mpd)$/i
     )?.[1]?.toLowerCase();
 
-    // Detect videos by HTTP response Content-Type.
     const contentType = details.responseHeaders
         ?.find(header => header.name.toLowerCase() === "content-type")
         ?.value
@@ -137,10 +134,31 @@ chrome.webRequest.onCompleted.addListener(details => {
         ?.trim()
         .toLowerCase();
 
+    const isHlsByContentType =
+        contentType === "application/vnd.apple.mpegurl" ||
+        contentType === "application/x-mpegurl" ||
+        contentType === "audio/mpegurl";
+
+    const isDashByContentType =
+        contentType === "application/dash+xml";
+
     const isVideoByContentType =
         contentType?.startsWith("video/") ?? false;
 
-    if (!extension && !isVideoByContentType) return;
+    let detectedType: string | null = null;
+
+    if (extension === "m3u8" || isHlsByContentType) {
+        detectedType = "HLS Stream";
+    } else if (extension === "mpd" || isDashByContentType) {
+        detectedType = "DASH Stream";
+    } else if (
+        ["mp4", "webm", "ogg"].includes(extension ?? "") ||
+        isVideoByContentType
+    ) {
+        detectedType = "Network Video";
+    }
+
+    if (!detectedType) return;
 
     const tabId = details.tabId;
 
@@ -159,14 +177,16 @@ chrome.webRequest.onCompleted.addListener(details => {
         // Keep the original filename if decoding fails.
     }
 
-    const title = filename.replace(/\.(mp4|webm|ogg)$/i, "")
-        || "Network video";
+    const title = filename.replace(
+        /\.(mp4|webm|ogg|m3u8|mpd)$/i,
+        ""
+    ) || "Network video";
 
     entries.set(details.url, {
         video: {
             url: details.url,
             title,
-            type: "Network Video"
+            type: detectedType
         },
         lastSeen: Date.now()
     });
@@ -255,6 +275,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (message.type === "DOWNLOAD_VIDEO") {
         const video = message.video as DetectedVideo;
+
+        if (
+            video?.type === "HLS Stream" ||
+            video?.type === "DASH Stream"
+        ) {
+            sendResponse({
+                success: false,
+                error: "Streaming downloads are not supported yet."
+            });
+            return;
+        }
 
         if (!video?.url || !/^https?:/i.test(video.url)) {
             sendResponse({

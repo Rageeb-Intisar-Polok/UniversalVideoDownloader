@@ -38,29 +38,39 @@ function renderVideos(videos: DetectedVideo[]): void {
         url.textContent = video.url;
         url.title = video.url;
 
-        const button = document.createElement("button");
-        button.className = "download";
-        button.textContent = "Download";
+        if (
+            video.type === "HLS Stream" ||
+            video.type === "DASH Stream"
+        ) {
+            const note = document.createElement("div");
+            note.className = "stream-note";
+            note.textContent = "Stream detected. Stream downloading is not supported yet.";
+            item.append(title, type, url, note);
+        } else {
+            const button = document.createElement("button");
+            button.className = "download";
+            button.textContent = "Download";
 
-        button.addEventListener("click", () => {
-            button.disabled = true;
-            button.textContent = "Starting download...";
+            button.addEventListener("click", () => {
+                button.disabled = true;
+                button.textContent = "Starting download...";
 
-            chrome.runtime.sendMessage({
-                type: "DOWNLOAD_VIDEO",
-                video
-            }, response => {
-                if (chrome.runtime.lastError || !response?.success) {
-                    button.textContent = "Download failed";
-                    button.disabled = false;
-                    return;
-                }
+                chrome.runtime.sendMessage({
+                    type: "DOWNLOAD_VIDEO",
+                    video
+                }, response => {
+                    if (chrome.runtime.lastError || !response?.success) {
+                        button.textContent = "Download failed";
+                        button.disabled = false;
+                        return;
+                    }
 
-                button.textContent = "Download started";
+                    button.textContent = "Download started";
+                });
             });
-        });
 
-        item.append(title, type, url, button);
+            item.append(title, type, url, button);
+        }
         list.appendChild(item);
     });
 }

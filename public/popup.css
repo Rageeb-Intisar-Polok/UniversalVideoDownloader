@@ -43,6 +43,18 @@ header p {
     font-size: 11px;
 }
 
+.video-url {
+    margin-top: 7px;
+    padding: 7px;
+    background: #111827;
+    border-radius: 5px;
+    color: #93c5fd;
+    font-size: 10px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
 .download {
     width: 100%;
     margin-top: 10px;

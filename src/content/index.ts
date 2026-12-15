@@ -95,11 +95,16 @@ async function reportVideos(force = false): Promise<void> {
 }
 
 function sendHeartbeat(): void {
-    void chrome.runtime.sendMessage({
-        type: "FRAME_HEARTBEAT"
-    }).catch(() => {
-        // Background service worker may be temporarily unavailable.
-    });
+    try {
+        void chrome.runtime.sendMessage({
+            type: "FRAME_HEARTBEAT"
+        }).catch(() => {
+            // Background service worker may be temporarily unavailable.
+        });
+    } catch {
+        // Extension context may have been invalidated after an extension reload.
+        // Refreshing the webpage will inject a fresh content script.
+    }
 }
 
 function scheduleScan(): void {
@@ -144,6 +149,12 @@ sendHeartbeat();
 
 // Periodically confirm that this frame is still active.
 setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+
+// Periodically reconcile video sources that may change through JavaScript.
+setInterval(() => {
+    attachVideoListeners();
+    void reportVideos();
+}, 3000);
 
 // Watch for DOM changes and source updates.
 const observer = new MutationObserver(() => {

@@ -33,6 +33,11 @@ function renderVideos(videos: DetectedVideo[]): void {
         type.className = "video-type";
         type.textContent = video.type;
 
+        const url = document.createElement("div");
+        url.className = "video-url";
+        url.textContent = video.url;
+        url.title = video.url;
+
         const button = document.createElement("button");
         button.className = "download";
         button.textContent = "Download";
@@ -55,7 +60,7 @@ function renderVideos(videos: DetectedVideo[]): void {
             });
         });
 
-        item.append(title, type, button);
+        item.append(title, type, url, button);
         list.appendChild(item);
     });
 }

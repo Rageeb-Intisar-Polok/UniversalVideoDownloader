@@ -258,38 +258,155 @@ chrome.tabs.onRemoved.addListener(tabId => {
     networkVideos.delete(tabId);
 });
 
+interface ActiveDownload {
+    id: string;
+    url: string;
+    port: chrome.runtime.Port;
+    percent: number;
+    speed: string;
+    eta: string | null;
+}
+
+let activeDownload: ActiveDownload | null = null;
+
+function notifyDownload(update: object): void {
+    chrome.runtime.sendMessage(update).catch(() => {
+        // Popup may not be open.
+    });
+}
+
 function startNativeDownload(
     url: string,
     sendResponse: (response: any) => void
 ): void {
-    chrome.runtime.sendNativeMessage(
-        "com.uvd.native_host",
-        {
+    if (activeDownload) {
+        sendResponse({
+            success: false,
+            error: "Another download is already running."
+        });
+        return;
+    }
+
+    const downloadId = crypto.randomUUID();
+
+    let port: chrome.runtime.Port;
+
+    try {
+        port = chrome.runtime.connectNative("com.uvd.native_host");
+    } catch (error) {
+        sendResponse({
+            success: false,
+            error: String(error)
+        });
+        return;
+    }
+
+    const download: ActiveDownload = {
+        id: downloadId,
+        url,
+        port,
+        percent: 0,
+        speed: "",
+        eta: null
+    };
+
+    activeDownload = download;
+
+    port.onMessage.addListener(message => {
+        if (activeDownload?.id !== downloadId) return;
+
+        if (message.type === "download_progress") {
+            download.percent = Number(message.percent) || 0;
+            download.speed = String(message.speed ?? "");
+            download.eta = message.eta ?? null;
+
+            notifyDownload({
+                type: "DOWNLOAD_PROGRESS",
+                downloadId,
+                percent: download.percent,
+                speed: download.speed,
+                eta: download.eta
+            });
+
+            return;
+        }
+
+        if (
+            message.type === "download_complete" ||
+            message.type === "download_error" ||
+            message.success === false
+        ) {
+            const success = message.success === true;
+
+            notifyDownload({
+                type: "DOWNLOAD_FINISHED",
+                downloadId,
+                success,
+                fileName: message.fileName,
+                filePath: message.filePath,
+                error: message.error
+            });
+
+            activeDownload = null;
+            port.disconnect();
+        }
+    });
+
+    port.onDisconnect.addListener(() => {
+        if (activeDownload?.id !== downloadId) return;
+
+        const error = chrome.runtime.lastError?.message;
+
+        activeDownload = null;
+
+        notifyDownload({
+            type: "DOWNLOAD_FINISHED",
+            downloadId,
+            success: false,
+            error: error || "Native host disconnected unexpectedly."
+        });
+    });
+
+    try {
+        port.postMessage({
             type: "download",
             url,
             maxHeight: 720
-        },
-        response => {
-            const error = chrome.runtime.lastError;
+        });
 
-            if (error) {
-                sendResponse({
-                    success: false,
-                    error: error.message
-                });
-                return;
-            }
+        sendResponse({
+            success: true,
+            downloadId,
+            url
+        });
+    } catch (error) {
+        activeDownload = null;
+        port.disconnect();
 
-            sendResponse(response ?? {
-                success: false,
-                error: "Native host returned no response."
-            });
-        }
-    );
+        sendResponse({
+            success: false,
+            error: String(error)
+        });
+    }
 }
 // Handle popup requests.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
+    if (message.type === "GET_DOWNLOAD_STATUS") {
+        sendResponse({
+            active: activeDownload !== null,
+            download: activeDownload
+                ? {
+                    downloadId: activeDownload.id,
+                    url: activeDownload.url,
+                    percent: activeDownload.percent,
+                    speed: activeDownload.speed,
+                    eta: activeDownload.eta
+                }
+                : null
+        });
+        return;
+    }
     if (message.type === "GET_VIDEOS") {
         chrome.tabs.query({
             active: true,
